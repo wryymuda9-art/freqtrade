@@ -17,7 +17,8 @@ momentum strategy with tight risk management, packaged with a safe **dry-run**
 | File | Purpose |
 |------|---------|
 | `user_data/strategies/TrendMomentumStrategy.py` | The trading logic (indicators, entry/exit rules, risk management). |
-| `user_data/config.json` | Bot configuration — **dry-run by default**, Binance USDT spot pairs, no API keys. |
+| `user_data/config.json` | Multi-pair config — **dry-run by default**, 10 Binance USDT spot pairs, no API keys. |
+| `user_data/config_btc.json` | **BTC-only** config — **dry-run by default**, Kraken `BTC/USD` spot, no API keys. |
 | `user_data/BOT_GUIDE.md` | This guide. |
 
 > These live under `user_data/`, which Freqtrade normally git-ignores. They were
@@ -50,6 +51,47 @@ False`). It requires a futures config — see *Going further* below.
 
 All thresholds are exposed as **Hyperopt** parameters, so you can optimise them
 on your own data.
+
+---
+
+## Trading BTC only (BTC/USD)
+
+> **Not MetaTrader 5 (MT5).** Freqtrade is a *crypto-exchange* bot (built on the
+> CCXT library) and cannot connect to MT5 / MetaTrader brokers — there is no MT5
+> support in freqtrade at all. On an MT5 broker "BTCUSD" is usually a leveraged
+> *CFD* (you don't own the coin). The setup below trades **real spot Bitcoin**
+> that you own, on a crypto exchange. If you specifically need MT5, the strategy
+> logic would have to be re-implemented as an MQL5 Expert Advisor or a Python
+> `MetaTrader5` script — a separate program, not this bot.
+
+Use **`config_btc.json`**. It's a single-pair setup, defaulting to **Kraken**
+with the **`BTC/USD`** spot pair (real US dollars, and Kraken is available in
+most regions). Everything else (strategy, risk management) is identical.
+
+```bash
+freqtrade download-data -c user_data/config_btc.json --timeframe 15m --timerange 20230101-
+freqtrade backtesting   -c user_data/config_btc.json --strategy TrendMomentumStrategy --timerange 20230101-
+freqtrade trade         -c user_data/config_btc.json --strategy TrendMomentumStrategy   # dry-run paper trading
+```
+
+**Using a different exchange?** Edit the `exchange.name` and `pair_whitelist` in
+`config_btc.json`:
+
+| Exchange | `exchange.name` | Pair | Notes |
+|----------|-----------------|------|-------|
+| Kraken (default) | `kraken` | `BTC/USD` | Real USD; broadly available. |
+| Coinbase | `coinbase` | `BTC/USD` | Real USD. |
+| Binance | `binance` | `BTC/USDT` | USDT is a USD-pegged stablecoin (~1:1); most liquid. Not available in the US/UK. |
+| Bybit / OKX / … | `bybit` / `okx` | `BTC/USDT` | Most non-US exchanges quote in USDT, not USD. |
+
+If you switch to a USDT quote, also change `"stake_currency": "USD"` →
+`"USDT"`.
+
+**Single-pair sizing.** `config_btc.json` sets `max_open_trades: 1` and
+`stake_amount: "unlimited"`, so the bot holds **one** BTC position at a time and
+puts ~99% of the wallet into it. To risk a fixed amount instead, set e.g.
+`"stake_amount": 200` (and raise `max_open_trades` only if you add more pairs —
+in spot you can't hold two BTC positions at once).
 
 ---
 
