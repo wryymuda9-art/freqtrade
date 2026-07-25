@@ -1,0 +1,169 @@
+# TrendMomentumBot — a Freqtrade trading bot
+
+A ready-to-run [Freqtrade](https://www.freqtrade.io) bot: a trend-following /
+momentum strategy with tight risk management, packaged with a safe **dry-run**
+(paper-trading) config.
+
+> ⚠️ **Read this first.** This is for **educational use**. Crypto trading is
+> risky and you can lose money. **Always** run in dry-run first, and never trade
+> money you can't afford to lose. Past/backtested performance does **not**
+> predict future results. You are responsible for anything this bot does with
+> real funds.
+
+---
+
+## What's in the box
+
+| File | Purpose |
+|------|---------|
+| `user_data/strategies/TrendMomentumStrategy.py` | The trading logic (indicators, entry/exit rules, risk management). |
+| `user_data/config.json` | Bot configuration — **dry-run by default**, Binance USDT spot pairs, no API keys. |
+| `user_data/BOT_GUIDE.md` | This guide. |
+
+> These live under `user_data/`, which Freqtrade normally git-ignores. They were
+> intentionally committed so the bot travels with the repo. The config contains
+> **no secrets** (empty API keys) — keep it that way, or use a separate
+> untracked config for live keys.
+
+## The strategy in a nutshell
+
+> *"Only trade with the long-term trend, enter when short-term momentum flips
+> that way with confirmation, and manage risk tightly."*
+
+**Indicators:** fast/slow/trend EMAs (9 / 21 / 200), RSI(14), ADX(14),
+Bollinger Bands(20), MACD, and a rolling average-volume filter.
+
+**Long entry** — all must hold:
+- **Trigger:** fast EMA crosses **above** slow EMA (momentum turning up)
+- **Momentum guard:** RSI above the buy threshold but below the overbought ceiling
+- **Strength guard:** ADX above a minimum (a real trend exists)
+- **Regime filter** *(optional)*: price above the 200-EMA (uptrend only)
+- **Volume filter** *(optional)*: volume above its rolling average
+
+**Long exit** — any of:
+- fast EMA crosses **below** slow EMA (momentum rolls over), **or** RSI overbought
+- plus the **ROI table**, **stop-loss** (-8%), and a **trailing stop** (locks in
+  gains once a trade is +3%, trailing by 2%).
+
+**Shorting** is implemented (mirror logic) but **off by default** (`can_short =
+False`). It requires a futures config — see *Going further* below.
+
+All thresholds are exposed as **Hyperopt** parameters, so you can optimise them
+on your own data.
+
+---
+
+## Setup
+
+Freqtrade needs Python 3.11+ and a handful of dependencies (pandas, numpy, ccxt,
+TA-Lib, `technical`, …).
+
+```bash
+# From the repo root
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -e .            # installs freqtrade + all dependencies
+freqtrade --version         # sanity check
+```
+
+(If TA-Lib fails to install on your platform, see the
+[Freqtrade install docs](https://www.freqtrade.io/en/stable/installation/) — the
+`setup.sh` script or Docker image handle it for you.)
+
+---
+
+## Workflow: backtest → dry-run → (optional) live
+
+### 1. Download market data
+
+```bash
+freqtrade download-data \
+    --config user_data/config.json \
+    --timeframe 15m \
+    --timerange 20230101-  \
+    --userdir user_data
+```
+
+### 2. Backtest
+
+```bash
+freqtrade backtesting \
+    --config user_data/config.json \
+    --strategy TrendMomentumStrategy \
+    --timeframe 15m \
+    --timerange 20230101-
+```
+
+Look at the win rate, profit factor, max drawdown, and the **Exit Reason Stats**
+table (it shows how many trades exited via ROI vs. stop-loss vs. signal).
+
+### 3. Optimise (optional)
+
+```bash
+freqtrade hyperopt \
+    --config user_data/config.json \
+    --strategy TrendMomentumStrategy \
+    --hyperopt-loss SharpeHyperOptLoss \
+    --spaces buy sell \
+    --timeframe 15m --timerange 20230101- \
+    --epochs 100
+```
+
+Apply the results with `--print-json`, or paste the best parameters back into the
+strategy defaults.
+
+### 4. Dry-run (paper trading — do this before ANY real money)
+
+```bash
+freqtrade trade --config user_data/config.json --strategy TrendMomentumStrategy
+```
+
+With `"dry_run": true` (the default in this config), Freqtrade simulates orders
+against **live prices** using a virtual `dry_run_wallet` (1000 USDT) — no real
+funds, no API keys required. Let it run for days/weeks and review the results.
+
+### 5. Going live (only after you understand and trust the results)
+
+1. Add real, **trade-only** (no withdrawal) exchange API keys under
+   `exchange.key` / `exchange.secret`.
+2. Set `"dry_run": false`.
+3. Optionally enable Telegram and/or the API server (set real secrets first).
+4. Start small: reduce `stake_amount` and `max_open_trades`.
+
+---
+
+## Customising
+
+Everything is meant to be tuned. Common knobs:
+
+| Where | What |
+|-------|------|
+| `config.json` → `timeframe` / strategy `timeframe` | Candle size (default `15m`). Keep them in sync. |
+| `config.json` → `pair_whitelist` | Which markets to trade. |
+| `config.json` → `stake_amount`, `max_open_trades`, `dry_run_wallet` | Position sizing / capital. |
+| Strategy → `minimal_roi`, `stoploss`, `trailing_*` | Risk / take-profit behaviour. |
+| Strategy → `*_period` attributes | Indicator lengths. |
+| Strategy → `buy_rsi`, `buy_adx`, `sell_rsi`, … Parameters | Signal thresholds (also Hyperopt search space). |
+
+---
+
+## Note on validation in this repo
+
+The strategy was validated end-to-end (`freqtrade list-strategies` loads it
+cleanly with the expected Hyperopt spaces, and a full backtest runs through the
+engine producing trades and all risk-management exit paths). Because this
+development environment has **no exchange network access**, that backtest used
+**synthetic random-walk price data** purely as a smoke test — those P&L numbers
+are meaningless. **Run steps 1–2 above on real downloaded data to see how the
+strategy actually performs** before trusting it.
+
+## Going further
+
+- **Shorting / futures:** set `can_short = True` in the strategy and switch the
+  config to a futures market (`trading_mode: "futures"`, `margin_mode: "isolated"`,
+  `:USDT` pairs). Review the `leverage()` method (returns `1.0` by default).
+- **Protections:** add [protection](https://www.freqtrade.io/en/stable/strategy-advanced/#protections)
+  guards (e.g. `StoplossGuard`, `MaxDrawdown`, `CooldownPeriod`) for extra safety.
+- **Docs:** the full strategy customisation reference is at
+  <https://www.freqtrade.io/en/stable/strategy-customization/>.
