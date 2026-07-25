@@ -26,6 +26,75 @@ momentum strategy with tight risk management, packaged with a safe **dry-run**
 > **no secrets** (empty API keys) — keep it that way, or use a separate
 > untracked config for live keys.
 
+---
+
+## Getting it running
+
+**Where does it run?** On **a machine you control** — your laptop for testing,
+and a small always-on server (a $5–10/month VPS) once you want it trading 24/7.
+It can't run "in the cloud chat"; a live bot needs its own persistent process
+and a direct connection to the exchange.
+
+**The golden rule:** **dry-run for days/weeks first.** Dry-run uses *live* prices
+but *fake* money, so you see exactly how the bot behaves with zero risk. Only add
+real API keys once you trust it.
+
+### Option A — Docker (recommended, no dependency setup)
+
+The official image already contains Python, TA-Lib and every dependency. You just
+need [Docker](https://docs.docker.com/get-docker/) installed.
+
+```bash
+# 0. Get the code onto your machine
+git clone https://github.com/wryymuda9-art/freqtrade.git
+cd freqtrade
+git checkout claude/freqtrade-bot-creation-tfwv4s
+
+# 1. Pull the image
+docker compose pull
+
+# 2. Download BTC/USD history (into ./user_data/data)
+docker compose run --rm freqtrade download-data \
+    --config /freqtrade/user_data/config_btc.json --timeframe 15m --timerange 20230101-
+
+# 3. Backtest on real data
+docker compose run --rm freqtrade backtesting \
+    --config /freqtrade/user_data/config_btc.json --strategy TrendMomentumStrategy --timerange 20230101-
+
+# 4. Start the bot in DRY-RUN (config_btc.json has dry_run: true)
+docker compose up -d          # runs in the background, restarts on reboot
+docker compose logs -f        # watch it live  (Ctrl-C just stops watching)
+docker compose down           # stop the bot
+```
+
+`docker-compose.yml` is already wired to `config_btc.json` + `TrendMomentumStrategy`,
+so `docker compose up -d` "just works".
+
+### Option B — Native (venv + pip)
+
+No Docker? Install directly — see [**Setup**](#setup) below, then use the same
+sub-commands without the `docker compose run --rm` prefix, e.g.
+`freqtrade trade -c user_data/config_btc.json --strategy TrendMomentumStrategy`.
+
+### What success looks like at each step
+
+| Step | You should see |
+|------|----------------|
+| download-data | `Downloaded data for BTC/USD` and a `.feather` file in `user_data/data/`. |
+| backtesting | A results table (trades, win %, profit, drawdown, **Exit Reason Stats**). |
+| dry-run (`up`) | Log lines like `Bot heartbeat`, and buy/sell entries when signals fire. |
+
+### Going live (later, only when you're satisfied)
+
+1. Create **trade-only** API keys on your exchange (no withdrawal permission).
+2. Put them in `config_btc.json` → `exchange.key` / `exchange.secret`.
+3. Set `"dry_run": false`.
+4. Start small (a low `stake_amount`), then `docker compose up -d` again.
+5. (Optional) turn on Telegram so you get trade alerts on your phone — see the
+   [Telegram docs](https://www.freqtrade.io/en/stable/telegram-usage/).
+
+---
+
 ## The strategy in a nutshell
 
 > *"Only trade with the long-term trend, enter when short-term momentum flips
